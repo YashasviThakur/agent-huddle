@@ -146,6 +146,15 @@ async function scan() {
 // ---------- chat ----------
 
 const box = $('chat');
+const saveMd = el('button', {
+  id: 'save',
+  className: 'pill',
+  hidden: true,
+  textContent: 'Save .md',
+  title: 'Download chat as a Markdown file',
+  onclick: downloadMarkdown,
+});
+$('new').before(saveMd);
 const member = id => chat.members.find(m => m.id === id);
 const clock = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const fmt = n => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
@@ -175,6 +184,7 @@ function doneTyping(id) {
 function setState(state) {
   chat.state = state;
   $('stop').hidden = state === 'over';
+  saveMd.hidden = state !== 'over';
   $('new').hidden = state !== 'over';
   $('input').placeholder = { running: 'Add a comment for the next round…', stuck: 'Say something to run one more round…', over: 'Ask a new question…' }[state];
 }
@@ -262,6 +272,98 @@ const HANDLERS = {
   },
 };
 
+const oneLine = s => String(s ?? '').replace(/[\r\n]+/g, ' ').trim();
+const mdCell = s => oneLine(s).replace(/([|\\`<>])/g, '\\$1');
+const quoteBlock = s => {
+  const clean = String(s ?? '').replace(/\r\n?/g, '\n').trim();
+  return clean ? clean.split('\n').map(line => (line ? `> ${line}` : '>')).join('\n') : '';
+};
+
+function downloadName(question) {
+  const slug = String(question ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
+  return `huddle-${slug || 'chat'}.md`;
+}
+
+function formatMarkdown(session) {
+  const byId = Object.fromEntries((session.members || []).map(m => [m.id, m.label]));
+  const labelOf = id => byId[id] ?? id;
+  const out = [`# ${oneLine(session.question || 'Agent Huddle')}`];
+  if (session.members?.length) out.push('', `- **Members:** ${session.members.map(m => oneLine(m.label)).join(', ')}`, `- **Tokens:** ${session.estimated ? '~' : ''}${fmt(session.tokens || 0)}`);
+
+  let board = null;
+  let needed = session.members?.length || 0;
+  let winner = null;
+  let stopped = null;
+
+  out.push('', '## Messages');
+  for (const e of session.events || []) {
+    if (e.type === 'round') {
+      out.push('', `### ${e.round ? `Round ${e.round}: discuss and vote` : 'Everyone proposes an idea'}`);
+    } else if (e.type === 'you') {
+      out.push('', '**You**', '', quoteBlock(e.text));
+    } else if (e.type === 'message') {
+      const isIdea = e.idea !== undefined;
+      const body = isIdea ? e.body : String(e.text ?? '').replace(/^[*\s>]*(VOTE|NEW(\s+IDEA)?)\b[*\s]*:.*$/gim, '').trim();
+      const parts = [`**${oneLine(labelOf(e.member))}**`];
+      if (isIdea) parts.push(`💡 #${e.idea} ${oneLine(e.ideaTitle)}`);
+      if (e.vote) parts.push(`${e.judge ? '⚖️ picks' : '🗳 votes'} #${e.vote}${e.voteTitle ? ` ${oneLine(e.voteTitle)}` : ''}`);
+      out.push('', parts.join(' — '));
+      const quoted = quoteBlock(body);
+      if (quoted) out.push('', quoted);
+    } else if (e.type === 'error') {
+      out.push('', `**${oneLine(labelOf(e.member))}** — ⚠️ Error`);
+      const quoted = quoteBlock(e.text);
+      if (quoted) out.push('', quoted);
+    } else if (e.type === 'system') {
+      out.push('', `*${oneLine(e.text)}*`);
+    } else if (e.type === 'board') {
+      board = e.board;
+      needed = e.needed;
+    } else if (e.type === 'stuck') {
+      if (e.board) board = e.board;
+      out.push('', `*Handed over to user: ${oneLine(e.why)}*`);
+    } else if (e.type === 'done') {
+      winner = e;
+    } else if (e.type === 'stopped') {
+      stopped = e;
+    }
+  }
+
+  out.push('', '## Vote count');
+  if (board?.length) {
+    out.push('', '| Idea | Votes | Voters |', '| --- | --- | --- |');
+    for (const i of board) {
+      const voters = i.voters?.length ? i.voters.map(id => mdCell(labelOf(id))).join(', ') : '—';
+      out.push(`| #${i.id} ${mdCell(i.title)} | ${i.voters?.length || 0}/${needed} | ${voters} |`);
+    }
+  } else {
+    out.push('', '*No votes recorded.*');
+  }
+
+  if (winner?.idea) {
+    out.push('', '## Winner', '', `### ✅ #${winner.idea.id} ${oneLine(winner.idea.title)}`);
+    const body = quoteBlock(winner.idea.body);
+    if (body) out.push('', body);
+    out.push('', `${oneLine(winner.how)} Proposed by ${oneLine(winner.idea.by)}.`);
+  } else if (stopped) {
+    out.push('', '## Result', '', oneLine(stopped.reason || 'Chat stopped.'));
+  }
+
+  return `${out.join('\n')}\n`;
+}
+
+function downloadMarkdown() {
+  if (!chat) return;
+  const blob = new Blob([formatMarkdown(chat)], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = el('a', { href: url, download: downloadName(chat.question) });
+  a.style.display = 'none';
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function end() {
   chat.source.close();
   chat.typing.forEach(doneTyping);
@@ -282,14 +384,18 @@ async function start(question) {
   box.replaceChildren();
   mine(question);
   const source = new EventSource(`/api/debate/${id}/events`);
-  chat = { id, source, members: [], typing: new Set(), tokens: 0 };
+  chat = { id, source, question, members: [], typing: new Set(), tokens: 0, estimated: false, events: [] };
   $('chat-name').textContent = question;
   $('tokens').hidden = false;
   $('tokens').textContent = '0 tokens';
   setState('running');
   source.onmessage = msg => {
     const e = JSON.parse(msg.data);
-    if (e.type === 'start') chat.members = e.members;
+    chat.events.push(e);
+    if (e.type === 'start') {
+      chat.members = e.members;
+      if (e.question) chat.question = e.question;
+    }
     HANDLERS[e.type](e);
     if (chat.state !== 'over') status();
     else $('status').textContent = 'Chat finished';
