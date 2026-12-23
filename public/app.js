@@ -15,7 +15,7 @@ function el(tag, props = {}, ...kids) {
 
 const SAVED = 'huddle-setup';
 const setup = Object.assign(
-  { rows: [], rounds: 2, drop: 0, fallback: 'user', judge: 0, saver: true, budget: 0, repo: '' },
+  { mode: 'debate', base: '', explore: false, rows: [], rounds: 2, drop: 0, fallback: 'user', judge: 0, saver: true, budget: 0, repo: '' },
   JSON.parse(localStorage.getItem(SAVED) || '{}'),
 );
 const save = () => localStorage.setItem(SAVED, JSON.stringify(setup));
@@ -125,8 +125,21 @@ function renderRules() {
   if (!chat) $('status').textContent = n < 2 ? 'Connect at least two members to begin' : n > 8 ? 'Too many members (8 at most)' : `${n} members ready`;
 }
 
+const reviewing = () => setup.mode === 'review';
+
+function renderMode() {
+  const review = reviewing();
+  $('review-options').hidden = !review;
+  $('repo-label').textContent = review ? 'Project folder to review (a Git repository)' : 'Project folder for the agents to look at (optional)';
+  if ($('empty-how')) $('empty-how').textContent = review
+    ? 'Each agent reads your change on its own, then they vote on every problem found. Press Enter to start.'
+    : 'Ask a question. Each agent proposes an idea, they argue, and they vote until enough of them agree.';
+  if (!chat) $('input').placeholder = review ? 'Anything to focus on? Or just press Enter to review…' : 'Ask your agents anything…';
+}
+
 function render() {
   save();
+  renderMode();
   renderAgents();
   renderRoster();
   renderRules();
@@ -210,7 +223,7 @@ function decide(body) {
 const HANDLERS = {
   start: () => {},
   you: e => mine(e.text),
-  round: e => add(el('p', { className: 'note', textContent: e.round ? `Round ${e.round}: discuss and vote` : 'Everyone proposes an idea' })),
+  round: e => add(el('p', { className: 'note', textContent: e.label ?? (e.round ? `Round ${e.round}: discuss and vote` : 'Everyone proposes an idea') })),
   typing: e => {
     chat.typing.add(e.member);
     const node = bubble(member(e.member), el('div', { className: 'dots', 'aria-label': 'typing' }, el('span'), el('span'), el('span')));
@@ -223,13 +236,25 @@ const HANDLERS = {
     chat.estimated ||= !!e.usage.estimated;
     chat.tokens = e.tokens;
     $('tokens').textContent = `${chat.estimated ? '~' : ''}${fmt(e.tokens)} tokens`;
+    const meta = el('span', { className: 'meta', textContent: `${approx}${fmt(e.usage.input)} in · ${approx}${fmt(e.usage.output)} out · ${clock()}` });
+    // Review replies are shown as what was understood from them; anything unreadable is shown as sent.
+    if (e.findings) {
+      const body = e.findings.length ? e.findings.map(f => el('span', { className: 'chip block', textContent: `${f.severity} · ${where(f)} · ${f.title}` }))
+        : [el('div', { className: 'text', textContent: e.clean ? '✓ No problems found.' : e.text })];
+      return add(bubble(member(e.member), ...body, meta));
+    }
+    if (e.verdicts) {
+      const body = e.verdicts.length ? e.verdicts.map(v => el('span', { className: 'chip block', textContent: `${e.judge ? '⚖️' : '🗳'} #${v.id} ${v.v === 'same' ? `same as #${v.of}` : v.v}${v.reason ? `: ${v.reason}` : ''}` }))
+        : [el('div', { className: 'text', textContent: e.text })];
+      return add(bubble(member(e.member), ...body, meta));
+    }
     const isIdea = e.idea !== undefined;
     const text = isIdea ? e.body : e.text.replace(/^[*\s>]*(VOTE|NEW(\s+IDEA)?)\b[*\s]*:.*$/gim, '').trim();
     add(bubble(member(e.member),
       isIdea && el('div', {}, el('b', { textContent: `💡 #${e.idea} ${e.ideaTitle}` })),
       el('div', { className: 'text', textContent: text }),
       e.vote ? el('span', { className: 'chip', textContent: `${e.judge ? '⚖️ picks' : '🗳 votes'} #${e.vote} ${e.voteTitle ?? ''}` }) : null,
-      el('span', { className: 'meta', textContent: `${approx}${fmt(e.usage.input)} in · ${approx}${fmt(e.usage.output)} out · ${clock()}` })));
+      meta));
   },
   error: e => {
     doneTyping(e.member);
@@ -256,11 +281,34 @@ const HANDLERS = {
       el('p', { className: 'muted', textContent: `${e.how} Proposed by ${e.idea.by}.` })));
     end();
   },
+  report: e => {
+    const sections = [['confirmed', '✅ Confirmed'], ['disputed', '❓ Disputed, your call'], ['rejected', '✖ Rejected']].flatMap(([status, title]) => {
+      const list = e.items.filter(f => f.status === status);
+      return list.length ? [el('h4', { textContent: `${title} (${list.length})` }), ...list.map(f => el('div', { className: `finding ${status}` },
+        el('b', { textContent: `[${f.severity}] ${where(f)}` }),
+        el('div', { textContent: f.title }),
+        el('small', { textContent: `${f.real} real, ${f.no} false · found by ${f.by.join(', ')}` })))] : [];
+    });
+    add(el('div', { className: 'card win' },
+      el('h3', { textContent: e.items.length ? 'Review report' : e.complete ? 'No problems were reported' : 'The review is incomplete' }),
+      el('p', { className: 'muted', textContent: e.note }),
+      ...sections,
+      el('button', { className: 'pill on', textContent: 'Download report (.md)', onclick: () => download('huddle-review.md', e.markdown) })));
+    end();
+  },
   stopped: e => {
     add(el('p', { className: 'note', textContent: e.reason || 'Chat stopped.' }));
     end();
   },
 };
+
+const where = f => (f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : 'general');
+
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
+  el('a', { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function end() {
   chat.source.close();
@@ -273,17 +321,19 @@ async function start(question) {
   const rows = connectedRows();
   const n = total();
   const needed = n - Number($('needed').value);
+  const title = question || `Review ${setup.base ? `changes since ${setup.base}` : 'my uncommitted changes'}`;
   const { id } = await api('/api/debate', {
+    mode: setup.mode, base: setup.base, explore: setup.explore,
     question,
     members: rows.map(({ agent, model, effort, count }) => ({ agent, model, effort, count })),
     rounds: setup.rounds, needed, fallback: setup.fallback, judge: `m${Number($('judge').value) + 1}`,
     saver: setup.saver, budget: setup.budget, repo: setup.repo,
   });
   box.replaceChildren();
-  mine(question);
+  mine(title);
   const source = new EventSource(`/api/debate/${id}/events`);
   chat = { id, source, members: [], typing: new Set(), tokens: 0 };
-  $('chat-name').textContent = question;
+  $('chat-name').textContent = title;
   $('tokens').hidden = false;
   $('tokens').textContent = '0 tokens';
   setState('running');
@@ -309,7 +359,8 @@ $('composer').addEventListener('submit', async e => {
   e.preventDefault();
   const text = $('input').value.trim();
   // A second Enter while the first is on its way would start a second paid debate.
-  if (!text || sending) return;
+  // A review can start with no text at all.
+  if (sending || (!text && (!reviewing() || chat?.state === 'running' || chat?.state === 'stuck'))) return;
   sending = true;
   document.querySelector('.send').disabled = true;
   try {
@@ -348,6 +399,13 @@ $('saver').addEventListener('change', e => { setup.saver = e.target.checked; sav
 $('budget').value = setup.budget;
 $('budget').addEventListener('change', e => { setup.budget = Math.max(Number(e.target.value) || 0, 0); save(); });
 $('repo').value = setup.repo;
+document.querySelector(`input[name=mode][value="${setup.mode}"]`)?.click();
+$('mode').addEventListener('change', e => { setup.mode = e.target.value; save(); renderMode(); });
+$('base').value = setup.base;
+$('base').addEventListener('change', e => { setup.base = e.target.value.trim(); save(); });
+$('explore').checked = setup.explore;
+$('explore').addEventListener('change', e => { setup.explore = e.target.checked; save(); });
+renderMode();
 $('repo').addEventListener('change', e => { setup.repo = e.target.value.trim(); save(); });
 
 scan();

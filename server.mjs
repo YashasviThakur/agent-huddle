@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { AGENTS, SAFE_MODEL, SAFE_EFFORT, detect, findBin, exec } from './lib/agents.mjs';
 import { runDebate } from './lib/debate.mjs';
+import { runReview } from './lib/review.mjs';
+import { collectDiff, SAFE_REF } from './lib/diff.mjs';
 import { demoAsk } from './lib/demo.mjs';
 
 const PUBLIC = fileURLToPath(new URL('./public/', import.meta.url));
@@ -19,8 +21,10 @@ const MAX_MEMBERS = 8;
 const sessions = new Map();
 
 export function readConfig(body) {
+  const mode = body.mode === 'review' ? 'review' : 'debate';
   const question = String(body.question ?? '').trim().slice(0, 8000);
-  if (!question) throw new Error('Type a question first.');
+  // A review can start with no text: the change itself is the question.
+  if (!question && mode === 'debate') throw new Error('Type a question first.');
   const members = [];
   for (const row of Array.isArray(body.members) ? body.members : []) {
     const agent = String(row.agent);
@@ -44,8 +48,13 @@ export function readConfig(body) {
   const needed = Math.min(Math.max(Math.trunc(Number(body.needed)) || members.length, 1), members.length);
   const repo = String(body.repo ?? '').trim();
   if (repo && !(existsSync(repo) && statSync(repo).isDirectory())) throw new Error(`Folder not found: ${repo}`);
+  if (mode === 'review' && !repo) throw new Error('Choose the project folder to review.');
+  // Only a review uses it, so a leftover value in the hidden field never blocks a debate.
+  const base = mode === 'review' ? String(body.base ?? '').trim() : '';
+  if (base && !SAFE_REF.test(base)) throw new Error(`That is not a valid branch or commit: ${base}`);
   return {
-    question, members, needed,
+    mode, base, question, members, needed,
+    explore: mode === 'review' && body.explore === true,
     rounds: Math.min(Math.max(Math.trunc(Number(body.rounds)) || 0, 0), 20), // 0 = until agreed
     fallback: body.fallback === 'judge' ? 'judge' : 'user',
     judge: members.find(m => m.id === body.judge)?.id ?? members[0].id,
@@ -56,21 +65,33 @@ export function readConfig(body) {
 }
 
 function makeAsk(config, workdir) {
+  // A review already has the diff in the prompt, so the folder is opened only if asked.
+  const folder = config.mode === 'review' && !config.explore ? '' : config.repo;
   return async (member, prompt, signal) => {
     if (member.agent === 'demo') return demoAsk(member, prompt, signal);
     const agent = AGENTS[member.agent];
     const bin = findBin(member.agent);
     if (!bin) throw new Error(`${agent.name} is not installed. Install: ${agent.install}`);
+    // Its adapter cuts the middle of very long prompts, which in a review is the diff itself.
+    if (config.mode === 'review' && member.agent === 'antigravity' && prompt.length > 28_000) {
+      throw new Error('Too long for Antigravity without cutting the diff. Use fewer members or a smaller change.');
+    }
     const promptFile = join(workdir, `${member.id}.md`);
     if (agent.promptAsFile) await writeFile(promptFile, prompt);
-    const args = agent.args({ model: member.model, effort: member.effort, lean: config.saver, repo: config.repo, prompt, promptFile });
+    const args = agent.args({ model: member.model, effort: member.effort, lean: config.saver, repo: folder, prompt, promptFile });
     const input = agent.promptAsArg || agent.promptAsFile ? '' : prompt;
-    const out = await exec(bin, args, { cwd: config.repo || workdir, input, signal, timeout: TIMEOUT });
+    const out = await exec(bin, args, { cwd: folder || workdir, input, signal, timeout: TIMEOUT });
     return agent.parse(out, prompt);
   };
 }
 
 async function start(config) {
+  if (config.mode === 'review') {
+    // Read before the chat opens, so "nothing to review" is a plain error and costs nothing.
+    // agy takes its prompt on the command line, which limits how much diff it can carry.
+    const limit = config.members.some(m => m.agent === 'antigravity') ? 14_000 : config.saver ? 24_000 : 80_000;
+    config.diff = await collectDiff(config.repo, config.base, limit);
+  }
   const id = randomUUID();
   const session = { events: [], clients: new Set(), abort: new AbortController(), waiting: null, over: false, notes: [], idle: null };
   sessions.set(id, session);
@@ -85,7 +106,8 @@ async function start(config) {
   // Agents run in an empty folder unless the user chose one to read.
   const workdir = await mkdtemp(join(tmpdir(), 'huddle-'));
   emit({ type: 'start', members: config.members, question: config.question });
-  runDebate(config, { ask: makeAsk(config, workdir), emit, signal: session.abort.signal, waitForUser, notes: session.notes })
+  const run = config.mode === 'review' ? runReview : runDebate;
+  run(config, { ask: makeAsk(config, workdir), emit, signal: session.abort.signal, waitForUser, notes: session.notes })
     .catch(e => emit({ type: 'stopped', reason: `Something broke: ${e.message}` }))
     .finally(() => {
       session.over = true;

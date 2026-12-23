@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="Agent Huddle: your coding agents propose, argue and vote">
+  <style>
+    text { font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
+    .title { font-size: 68px; font-weight: 700; fill: #e9edef; }
+    .line { font-size: 27px; fill: #00c49a; }
+    .say { font-size: 19px; fill: #e9edef; }
+    .who { font-size: 14px; font-weight: 700; }
+
+    /* Three lines take turns; each is uncovered from the left as if being typed. */
+    .type { clip-path: inset(0 100% 0 0); animation: type 12s steps(34, end) infinite; }
+    .t2 { animation-delay: 4s; }
+    .t3 { animation-delay: 8s; }
+    @keyframes type {
+      0% { clip-path: inset(0 100% 0 0); opacity: 1; }
+      14%, 30% { clip-path: inset(0 0 0 0); opacity: 1; }
+      33%, 100% { clip-path: inset(0 0 0 0); opacity: 0; }
+    }
+
+    .msg { opacity: 0; transform-box: fill-box; transform-origin: left bottom; animation: pop 12s ease-out infinite; }
+    .m2 { animation-delay: 1.4s; }
+    .m3 { animation-delay: 2.8s; }
+    .m4 { animation-delay: 4.4s; }
+    @keyframes pop {
+      0% { opacity: 0; transform: scale(.85); }
+      4%, 80% { opacity: 1; transform: scale(1); }
+      86%, 100% { opacity: 0; transform: scale(1); }
+    }
+
+    .dot { fill: #8696a0; animation: blink 1.2s infinite; }
+    .d2 { animation-delay: .2s; }
+    .d3 { animation-delay: .4s; }
+    @keyframes blink { 0%, 60%, 100% { opacity: .25; } 30% { opacity: 1; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      .msg, .dot { animation: none; opacity: 1; }
+      .type { animation: none; clip-path: none; }
+      .t2, .t3 { display: none; }
+    }
+  </style>
+
+  <rect width="1200" height="320" rx="24" fill="#0b141a"/>
+
+  <g fill="#00a884">
+    <circle cx="70" cy="84" r="11"/><circle cx="100" cy="84" r="11"/><circle cx="130" cy="84" r="11"/>
+  </g>
+  <text class="title" x="58" y="172">Agent Huddle</text>
+  <text class="line type" x="62" y="222">Ask once. Every agent answers.</text>
+  <text class="line type t2" x="62" y="222">They argue, then they vote.</text>
+  <text class="line type t3" x="62" y="222">Now they review your diff too.</text>
+  <circle class="dot" cx="70" cy="266" r="6"/><circle class="dot d2" cx="90" cy="266" r="6"/><circle class="dot d3" cx="110" cy="266" r="6"/>
+
+  <g class="msg">
+    <rect x="640" y="30" width="420" height="58" rx="12" fill="#202c33"/>
+    <text class="who" x="656" y="52" fill="#e59a7f">Claude Code</text>
+    <text class="say" x="656" y="76">SQL injection on line 7.</text>
+  </g>
+  <g class="msg m2">
+    <rect x="700" y="102" width="420" height="58" rx="12" fill="#202c33"/>
+    <text class="who" x="716" y="124" fill="#2fd1a8">Codex</text>
+    <text class="say" x="716" y="148">Agreed. And page 1 gets skipped.</text>
+  </g>
+  <g class="msg m3">
+    <rect x="640" y="174" width="420" height="58" rx="12" fill="#202c33"/>
+    <text class="who" x="656" y="196" fill="#7baaf7">Antigravity</text>
+    <text class="say" x="656" y="220">Both real. Voting #1 and #2.</text>
+  </g>
+  <g class="msg m4">
+    <rect x="760" y="248" width="360" height="46" rx="12" fill="#005c4b"/>
+    <text class="say" x="780" y="278">✓ 2 findings confirmed, 3 of 3</text>
+  </g>
+</svg>

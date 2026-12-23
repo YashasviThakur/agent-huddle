@@ -18,18 +18,37 @@
 
       <div class="scroll">
         <section>
-          <h2>1. Connect your agents</h2>
+          <h2>1. What should they do?</h2>
+          <div class="seg" id="mode">
+            <label><input type="radio" name="mode" value="debate"><span>Debate an idea</span></label>
+            <label><input type="radio" name="mode" value="review"><span>Review code</span></label>
+          </div>
+          <label class="field"><span id="repo-label">Project folder for the agents to look at (optional)</span>
+            <input type="text" id="repo" placeholder="C:\path\to\project" spellcheck="false">
+          </label>
+          <div id="review-options" hidden>
+            <label class="field">Compare with (empty = changes not yet committed)
+              <input type="text" id="base" placeholder="main" spellcheck="false">
+            </label>
+            <label class="check"><input type="checkbox" id="explore">
+              <span>Let agents open other files<small>Fewer false alarms, many more tokens.</small></span>
+            </label>
+          </div>
+        </section>
+
+        <section>
+          <h2>2. Connect your agents</h2>
           <ul id="agents" class="list"><li class="muted">Looking for agents on this computer…</li></ul>
           <button id="rescan" class="link">Scan again</button>
         </section>
 
         <section>
-          <h2>2. Who is in the chat <span id="count" class="badge">0</span></h2>
+          <h2>3. Who is in the chat <span id="count" class="badge">0</span></h2>
           <div id="roster"></div>
         </section>
 
         <section>
-          <h2>3. Rules</h2>
+          <h2>4. Rules</h2>
           <fieldset>
             <legend>Voting rounds</legend>
             <div class="seg" id="rounds">
@@ -44,7 +63,7 @@
           </label>
           <label class="field">If they can't agree
             <select id="fallback">
-              <option value="user">Let me decide</option>
+              <option value="user">Leave it to me</option>
               <option value="judge">Let one agent decide</option>
             </select>
           </label>
@@ -54,15 +73,12 @@
         </section>
 
         <section>
-          <h2>4. Save tokens</h2>
+          <h2>5. Save tokens</h2>
           <label class="check"><input type="checkbox" id="saver" checked>
             <span>Token saver<small>Short replies, only the last round is resent, agents start without your plugins and MCP servers.</small></span>
           </label>
           <label class="field">Stop after this many tokens (0 = no limit)
             <input type="number" id="budget" min="0" step="10000" value="0">
-          </label>
-          <label class="field">Project folder for the agents to look at (optional)
-            <input type="text" id="repo" placeholder="C:\path\to\project" spellcheck="false">
           </label>
         </section>
       </div>
@@ -84,7 +100,7 @@
       <div id="chat" role="log" aria-live="polite">
         <div id="empty">
           <h3>Put your coding agents in one group chat</h3>
-          <p>Ask a question. Each agent proposes an idea, they argue, and they vote until enough of them agree.</p>
+          <p id="empty-how">Ask a question. Each agent proposes an idea, they argue, and they vote until enough of them agree.</p>
           <p class="muted">No agent installed? Connect <b>Demo</b> and add three of them. It costs nothing.</p>
         </div>
       </div>
